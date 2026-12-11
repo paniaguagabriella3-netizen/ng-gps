@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N&G GPS</title>
+<style>
+:root{--bg:#EDF2F5;--card:#fff;--ink:#14283A;--mute:#5B6B78;--acc:#2F6FED;--warm:#F2B134;--line:#D3DDE4;--ok:#148C46}
+@media (prefers-color-scheme:dark){:root{--bg:#0F1B26;--card:#182a3a;--ink:#EAF1F6;--mute:#9DB0BF;--acc:#6C9BFF;--line:#2B4155;--ok:#4cc27d}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:600px;padding:20px 16px 48px;background:var(--bg);color:var(--ink);font:16px/1.5 "Trebuchet MS",Verdana,sans-serif}
+h1{font:700 34px/1.1 Georgia,serif;margin:8px 0 4px}h1 span{color:var(--acc)}
+.sub{color:var(--mute);margin:0 0 18px}
+label{display:block;font-weight:700;margin:12px 0 6px}
+input,textarea{width:100%;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
+textarea{min-height:80px}
+button{font:inherit;font-weight:700;padding:12px 16px;border:0;border-radius:10px;cursor:pointer;background:var(--acc);color:#fff}
+button.g{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+.row{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}.row button{flex:1}
+.card{background:var(--card);border:1.5px solid var(--line);border-left:6px solid var(--warm);border-radius:14px;padding:16px;margin:14px 0}
+.card h3{margin:0;font:700 20px Georgia,serif}
+.who{color:var(--mute);font-size:14px;margin:2px 0 8px}
+.tag{display:inline-block;background:var(--bg);border:1px solid var(--line);border-radius:99px;padding:2px 10px;font-size:13px;margin:2px 4px 2px 0}
+.tip{background:var(--bg);border-radius:10px;padding:10px 12px;margin-top:10px;font-size:15px}
+.pct{float:right;font-weight:700;color:var(--acc)}
+.st{margin-top:12px;font-weight:700}.ok{color:var(--ok)}
+#msg{margin:12px 0;color:var(--mute)}#msg.err{color:#d33}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<h1>N&amp;G <span>GPS</span></h1>
+<p class="sub">Encuentra tu rumbo. Encuentra tu equipo.</p>
+<div id="msg" aria-live="polite"></div>
+
+<section id="auth">
+  <label for="em">Correo</label><input id="em" type="email" autocomplete="email">
+  <label for="pw">Contraseña</label><input id="pw" type="password" autocomplete="current-password">
+  <div class="row"><button id="in">Entrar</button><button class="g" id="up">Crear cuenta</button></div>
+</section>
+
+<section id="app" class="hide">
+  <div class="top"><b id="hola"></b><button class="g" id="out">Salir</button></div>
+  <div id="formbox">
+    <label for="n">Tu nombre</label><input id="n">
+    <label for="y">¿Quién eres y qué sabes hacer?</label><textarea id="y"></textarea>
+    <label for="b">¿Qué buscas o quieres aprender?</label><textarea id="b"></textarea>
+    <div class="row"><button id="save">Guardar perfil y buscar conexiones</button></div>
+  </div>
+  <div id="list"></div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const SB_URL="https://tdzgyjcircnwzwgwotxm.supabase.co";
+const SB_KEY="sb_publishable_XXJoyTWY1ZJ972jvZRJu8A_PD-ivhFB";
+const sb=supabase.createClient(SB_URL,SB_KEY);
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const say=(t,err)=>{$("msg").textContent=t||"";$("msg").className=err?"err":""};
+
+const T={
+ adultos:{k:["padres","adultos","mayores","señores","abuelos","familias"],n:"tratar con personas adultas"},
+ vender:{k:["vender","venta","clientes","negocio","emprend"],n:"vender y atender clientes"},
+ ensenar:{k:["enseñ","maestr","profesor","clases","explicar","idioma","inglés","ingles"],n:"enseñar y explicar"},
+ tecno:{k:[" ia ","inteligencia artificial","program","tecnolog","app","código","codigo"],n:"tecnología e IA"},
+ comida:{k:["pan","panader","cocin","comida","repost"],n:"comida y gastronomía"},
+ diseno:{k:["diseñ","dibuj","logo","marca"],n:"diseño y marca"},
+ comunicar:{k:["comunic","escuch","entender","entiendo","conversa","paciencia"],n:"comunicar y escuchar"}
+};
+const th=s=>{s=" "+s.toLowerCase()+" ";return Object.keys(T).filter(k=>T[k].k.some(w=>s.includes(w)))};
+const nm=a=>[...new Set(a)].map(k=>T[k].n);
+function match(me,o){
+ const mY=th(me.yo),mB=th(me.busco),oY=th(o.yo),oB=th(o.busco);
+ const com=mY.filter(x=>oY.includes(x)),aMi=mB.filter(x=>oY.includes(x)),aEl=oB.filter(x=>mY.includes(x));
+ return {o,com,aMi,aEl,score:com.length*2+aMi.length*3+aEl.length*3};
+}
+function why(m){
+ const p=[];
+ if(m.com.length)p.push("Los dos tienen en común: "+nm(m.com).join(", ")+".");
+ if(m.aMi.length)p.push(m.o.nombre+" domina lo que tú buscas: "+nm(m.aMi).join(", ")+".");
+ if(m.aEl.length)p.push("Tú dominas lo que "+m.o.nombre+" busca: "+nm(m.aEl).join(", ")+".");
+ return p.join(" ");
+}
+function tip(m,me){
+ if(m.aMi.length&&m.aEl.length)return "Propuesta: un intercambio de habilidades. "+me.nombre+" le enseña lo suyo a "+m.o.nombre+" y viceversa, 30 minutos por semana.";
+ if(m.aMi.length)return "Primer paso: pídele a "+m.o.nombre+" una charla de 15 minutos.";
+ if(m.aEl.length)return "Primer paso: ofrécele a "+m.o.nombre+" una mini clase de lo que sabes.";
+ return "Primer paso: hablen de cómo cada quien aplica lo que tienen en común.";
+}
+
+let user=null,mine=null;
+
+async function start(){
+ const {data}=await sb.auth.getSession();
+ user=data.session?data.session.user:null;
+ $("auth").classList.toggle("hide",!!user);
+ $("app").classList.toggle("hide",!user);
+ if(!user)return;
+ $("hola").textContent=user.email;
+ const r=await sb.from("profiles").select("*").eq("id",user.id).maybeSingle();
+ if(r.error){say("No se pudo leer tu perfil: "+r.error.message,true);return}
+ mine=r.data;
+ if(mine){$("n").value=mine.nombre;$("y").value=mine.yo;$("b").value=mine.busco;$("formbox").classList.add("hide");await showMatches();}
+ else{$("formbox").classList.remove("hide");$("list").innerHTML="";say("Cuéntanos quién eres para encontrar conexiones.");}
+}
+
+async function showMatches(){
+ say("Buscando conexiones...");
+ const [p,c]=await Promise.all([sb.from("profiles").select("*").neq("id",user.id),sb.from("connections").select("*")]);
+ if(p.error||c.error){say("Error: "+(p.error||c.error).message,true);return}
+ const rows=c.data;
+ const out=p.data.map(o=>match(mine,o)).filter(m=>m.score>0).sort((a,b)=>b.score-a.score).slice(0,5);
+ say("");
+ const box=$("list");
+ if(!out.length){box.innerHTML='<div class="card">Aún no hay conexiones claras. Edita tu perfil con más detalle.</div>'+edit();return}
+ const max=out[0].score;
+ box.innerHTML=out.map(m=>{
+  const sent=rows.find(r=>r.user_a===user.id&&r.user_b===m.o.id),got=rows.find(r=>r.user_a===m.o.id&&r.user_b===user.id);
+  let st;
+  if((sent&&sent.estado==="match")||(got&&got.estado==="match"))st='<div class="st ok">¡Es un match! Ya pueden escribirse.</div>';
+  else if(sent)st='<div class="st">Enviado. Esperando que '+esc(m.o.nombre)+' responda.</div>';
+  else st='<div class="row"><button data-id="'+m.o.id+'" data-why="'+esc(why(m))+'">Me interesa</button></div>'+(got?'<div class="st ok">'+esc(m.o.nombre)+' ya mostró interés en ti.</div>':'');
+  return '<div class="card"><span class="pct">'+Math.max(55,Math.round(m.score/max*96))+'%</span><h3>'+esc(m.o.nombre)+'</h3><p class="who">'+esc(m.o.yo)+'</p>'+nm(m.com.concat(m.aMi,m.aEl)).map(t=>'<span class="tag">'+t+'</span>').join("")+'<p>'+esc(why(m))+'</p><div class="tip">'+esc(tip(m,mine))+'</div>'+st+'</div>';
+ }).join("")+edit();
+ box.querySelectorAll("button[data-id]").forEach(b=>b.onclick=()=>like(b.dataset.id,b.dataset.why));
+ const e=$("edit");if(e)e.onclick=()=>{$("formbox").classList.remove("hide");window.scrollTo(0,0)};
+}
+const edit=()=>'<div class="row"><button class="g" id="edit">Editar mi perfil</button></div>';
+
+async function like(id,razon){
+ const ins=await sb.from("connections").insert({user_a:user.id,user_b:id,razon});
+ if(ins.error){say("No se pudo guardar: "+ins.error.message,true);return}
+ const rev=await sb.from("connections").select("id").eq("user_a",id).eq("user_b",user.id);
+ if(rev.data&&rev.data.length){
+  await sb.from("connections").update({estado:"match"}).or("and(user_a.eq."+user.id+",user_b.eq."+id+"),and(user_a.eq."+id+",user_b.eq."+user.id+")");
+ }
+ await showMatches();
+}
+
+$("save").onclick=async()=>{
+ const row={id:user.id,nombre:$("n").value.trim(),yo:$("y").value.trim(),busco:$("b").value.trim()};
+ if(!row.nombre||!row.yo||!row.busco){say("Completa tu nombre, quién eres y qué buscas.",true);return}
+ const r=await sb.from("profiles").upsert(row);
+ if(r.error){say("No se pudo guardar: "+r.error.message,true);return}
+ mine=row;$("formbox").classList.add("hide");await showMatches();
+};
+$("in").onclick=async()=>{
+ say("Entrando...");
+ const r=await sb.auth.signInWithPassword({email:$("em").value.trim(),password:$("pw").value});
+ if(r.error){say("No se pudo entrar: "+r.error.message,true);return}
+ say("");start();
+};
+$("up").onclick=async()=>{
+ const r=await sb.auth.signUp({email:$("em").value.trim(),password:$("pw").value});
+ if(r.error){say("No se pudo crear la cuenta: "+r.error.message,true);return}
+ if(!r.data.session){say("Cuenta creada. Revisa tu correo para confirmarla y luego entra.");return}
+ say("");start();
+};
+$("out").onclick=async()=>{await sb.auth.signOut();say("");start()};
+start();
+</script>
+</body>
+</html>
